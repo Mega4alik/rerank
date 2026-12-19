@@ -1,6 +1,7 @@
 import os
 import random
 import json
+import re
 from datasets import load_dataset
 from utils import file_get_contents, file_put_contents, pickle_load, pickle_save
 
@@ -191,58 +192,21 @@ def hotpotqa_prepare_data(mode): #[(question, [[chunk1, chunk2, ..]], [[label1, 
 	return dataset
 
 
-def webapi_prepare_data():
-	pre = "./data/webapi/FAQ/"
-	files = os.listdir(pre)
-	chunks_all, labels_all, n = [], [], 0	
-	for fname in files:
-		iskz = True if fname.startswith('KZ_') else False		
-		#if iskz: continue
-		lines = file_get_contents(pre+fname).split("\n")
-		meta = lines[0]				
-		assert meta.startswith('#meta:')
-		a = meta.replace("#meta:","").split("=")
-		keywords = a[1].strip()
-		qas = "\n".join(lines[1:]).split("</end>")
-		n+=len(qas)
-		chunks_all.append(qas)
-		labels_all.append([0]*len(qas))
-		#print(fname, keywords, qas, "\n==============\n")
+
+def natural_sort_key(value):
+	return tuple(
+		(1, int(part)) if part.isdigit() else (0, part.lower())
+		for part in re.split(r"(\d+)", str(value))
+	)
+
+
+def bright_prepare_data():
+	dataset = load_dataset("xlangai/BRIGHT", 'documents', split="biology")
+	print(len(dataset))
+	rows = sorted(dataset, key=lambda row: natural_sort_key(row["id"]))
+	for row in rows[:10]:
+		print(row)
 	
-	#===========================
-	pre, dataset = "./data/webapi/tests/", []
-	files = os.listdir(pre)
-	for fname in files[:]:
-		#if fname not in "faq_tests2.txt": continue #temp
-		lines, qas = file_get_contents(pre+fname).split("\n"), []
-		for line in lines:
-			if not line or line.startswith("#"): continue
-			if line.startswith("Q:") or line.startswith("A:"):
-				a = line.split(":", 1)
-				speaker, content = a[0].strip(), a[1].strip()			
-				if speaker=="Q": qas.append(content)
-				else: qas[-1] = (qas[-1], content)
-			else: qas[-1] = (qas[-1][0], qas[-1][1]+"\n"+line)
-		
-		for (question, answer) in qas:
-			#print(q, a, "###")
-			dataset.append( (question, chunks_all, labels_all) ) #, answer
-	print(len(dataset), "chunks_n =", n)
-	return dataset
-		
-
-
-def analyze(dataset):
-	s,n = 0,0
-	for (question, chunks_list, labels_list) in dataset[:10]:
-		print(question)
-		for chunks in chunks_list:
-			for chunk in chunks:
-				#print(chunk)
-				s+=len(chunk)
-				n+=1
-
-	print(s / n, len(dataset))	
 
 
 
@@ -251,7 +215,5 @@ if __name__=="__main__":
 	#dataset = multihop_qa_prepare_data() 
 	#dataset = financebench_prepare_data()
 	#dataset = hotpotqa_prepare_data(2)
-	enbek_prepare_data()
-	#analyze(dataset)
-	
+	bright_prepare_data()
 
