@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Union
 from transformers import Trainer, TrainingArguments, AutoTokenizer, AutoModel
 from datasets import Dataset, load_from_disk, concatenate_datasets
 from utils import file_get_contents, file_put_contents, pickle_load, pickle_save, cosine_similarity
-from data_loader import multihop_qa_prepare_data, msmarco_prepare_data, financebench_prepare_data, hotpotqa_prepare_data, webapi_prepare_data
+from data_loader import multihop_qa_prepare_data, msmarco_prepare_data, financebench_prepare_data, hotpotqa_prepare_data
 from modeling import MyModel
 
 COHERE_EVAL = False #whether we are evaluationg cohere rerank now
