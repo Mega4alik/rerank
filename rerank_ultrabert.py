@@ -1,16 +1,20 @@
-from sentence_transformers import SentenceTransformer
-from rerank_bert import pickle_load, pickle_save, hashf
 import os
+from typing import Optional
 from data_loader import bright_prepare_data
-#import torch
+import torch
+from torch.nn.utils.rnn import pad_sequence
+from torch import nn
+from sentence_transformers import SentenceTransformer
+from modeling import Model1
+from rerank_bert import pickle_load, pickle_save, hashf, OwnTrainer as Trainer1, compute_metrics
 
 emb_model = SentenceTransformer(
     "dmis-lab/UltraBERT-Embed-150M", model_kwargs={"dtype": "bfloat16"}, #"attn_implementation": "flash_attention_2",
 )
 emb_model.eval()
 
-def make_embeddings(mode, dataset, append=False):
-    emb_cache = {}
+def make_embeddings(dataset, append=False):
+    global emb_cache
     path = "./temp/rerank_cache.pkl"
     if os.path.exists(path):
         emb_cache = pickle_load(path)
@@ -21,13 +25,112 @@ def make_embeddings(mode, dataset, append=False):
         print(f"\rEmb: {step}/{len(dataset)}", end="", flush=True)
         text = q["content"]
         h = hashf(text)
-        if h not in emb_cache: 
-            emb_cache[h] = emb_model.encode([text], prompt="").squeeze(0) #(768,)            
+        if h not in emb_cache:
+            emb_cache[h] = emb_model.encode([text], prompt="").squeeze(0) #(768,)
+            if step % 100 == 0: pickle_save(path, emb_cache)
+
     pickle_save(path, emb_cache)
     return emb_cache
 
 
+class DataCollator:
+    def __call__(self, features):        
+        batch = {"input_values":[],"labels":[]}
+        for x in features:
+            embs = [emb_model.encode([x["query"]], prompt="Query: ").squeeze(0)] 
+            labels = [0]
+            for doc in docs:
+                embs.append(doc["embedding"])
+                label = int(doc["id"] in x["gold_ids"])
+                labels.append(label)
+            batch["input_values"].append(embs)
+            batch["labels"].append(labels)
+
+        batch["input_values"] = pad_sequence(batch["input_values"], batch_first=True, padding_value=0)
+		batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
+        return batch
+
+
+class Model2(Model1):
+	def forward(self,
+		input_values: Optional[torch.Tensor],
+		attention_mask: Optional[torch.Tensor] = None,
+		output_attentions: Optional[bool] = None,
+		output_hidden_states: Optional[bool] = None,
+		return_dict: Optional[bool] = None,
+		labels: Optional[torch.Tensor] = None		
+	):
+        print(input_values.min(), input_values.max())
+		x = self.fc1(input_values) #ln1?
+		out = self.llm_model(inputs_embeds=x, output_hidden_states=True)
+		pred = self.fc2(out.hidden_states[-1]).squeeze(-1) #B, T
+		pred = torch.sigmoid(pred) #0..1
+
+		if labels is None: #inference
+			return pred
+		else:
+			#print("forward pred, labels:", pred.shape, labels.shape)
+			loss = bce_loss(pred, labels.float())
+			return {"loss":loss}    
+        
+
+class OwnTrainer(Trainer1):
+    pass
+
 #==============
 if __name__ == "__main__":
-    dataset = bright_prepare_data("documents", "biology")
-    make_embeddings(1, dataset, append=True)
+    mode = 1 #
+    model_id = "dmis-lab/UltraBERT-380M"
+    emb_cache = {}    
+    documents = bright_prepare_data("documents", "biology")
+    make_embeddings(documents, append=(mode==4))
+    if mode==4: exit("Only making embeddings")
+
+    # prepare docs
+    docs = [{ "id": doc["id"], "embedding": emb_cache[hashf(doc["content"])] } for doc in documents]
+
+    mydataset = bright_prepare_data("examples", "biology")
+    mydataset = mydataset.train_test_split(test_size=0.01 if mode==1 else 0.9, seed=42) #0.01 | 0.5
+    train_dataset, test_dataset = mydataset["train"], mydataset["test"]	
+
+    mymodel = Model2(model_id)
+    bce_loss = nn.BCELoss()
+    data_collator = DataCollator()
+    training_args = TrainingArguments(
+      output_dir="./model_temp/",
+      #group_by_length=True, length_column_name="len",
+      per_device_train_batch_size=16,
+      gradient_accumulation_steps=1,
+      fp16=False,      
+      num_train_epochs=100,
+      logging_steps=50,
+      save_steps=500,
+      eval_strategy="steps",
+      eval_steps=500,
+      per_device_eval_batch_size=(100 if mode==2 else 23),
+      learning_rate=1e-5,
+      dataloader_num_workers=4,
+      weight_decay=0.005,
+      warmup_steps=10,
+      save_total_limit=4,
+      ignore_data_skip=True,
+      remove_unused_columns=False,
+      #label_names=["labels"], #attempt to solve eval problem
+      metric_for_best_model="eval_accuracy"	  
+    )
+    print("\n\nstarting training", len(train_dataset), len(test_dataset))
+    trainer = OwnTrainer(
+        model=mymodel,
+        data_collator=data_collator,
+        args=training_args,
+        compute_metrics=compute_metrics,
+        train_dataset=train_dataset,
+        eval_dataset=test_dataset
+    )
+    if mode==1:
+        trainer.train() #"./model_temp/checkpoint-91000"
+    elif mode==2: #test
+        trainer._load_from_checkpoint("./model_temp/checkpoint-134000")
+        trainer.evaluate()
+
+
