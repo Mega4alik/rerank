@@ -12,7 +12,9 @@ emb_model = SentenceTransformer(
     "dmis-lab/UltraBERT-Embed-150M", model_kwargs={"dtype": "bfloat16"}, #"attn_implementation": "flash_attention_2",
 )
 emb_model.eval()
+emb_model.cuda()
 
+@torch.inference_mode
 def make_document_embeddings(subset, dataset, append=False):
     global emb_cache
     path = "./temp/rerank_cache.pkl"
@@ -21,13 +23,23 @@ def make_document_embeddings(subset, dataset, append=False):
         print("loaded emb_cache len:", len(emb_cache))
         if not append: return emb_cache
     
-    for step, q in enumerate(dataset):
-        print(f"\rEmb: {step}/{len(dataset)}", end="", flush=True)
-        text = q["content"]
-        h = subset+"_"+q["id"]
-        if h not in emb_cache:
-            emb_cache[h] = emb_model.encode([text], prompt="").squeeze(0) #(768,)
-            if step % 100 == 0: pickle_save(path, emb_cache)
+    bs = 64
+    for i in range(0,len(dataset),bs):
+        print(f"\rEmb: {i}/{len(dataset)}", end="", flush=True)
+        ids, texts = [], []
+        for j in range(i,i+bs):
+            q = dataset[j]
+            h = subset+"_"+q["id"]
+            if h not in emb_cache:
+                ids.append(q["id"])
+                texts.append(q["content"])
+        if len(ids)>0: #have new records
+            with torch.no_grad():
+                embs = emb_model.encode(texts, prompt="").cpu() #(bs,768)
+                print(embs.shape, "-- shape")
+                for j in range(embs.shape[0]):
+                    emb_cache[subset+"_"+ids[j]] = embs[j]
+            pickle_save(path, emb_cache)
 
     pickle_save(path, emb_cache)
     return emb_cache
@@ -58,7 +70,7 @@ class Model2(Model1):
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
-        labels: Optional[torch.Tensor] = None		
+        labels: Optional[torch.Tensor] = None   
     ):
         print(input_values.min(), input_values.max())
         x = self.fc1(input_values) #ln1?
@@ -91,7 +103,7 @@ if __name__ == "__main__":
     docs = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents]
     mydataset = bright_prepare_data("examples", subset)
     mydataset = mydataset.train_test_split(test_size=0.01 if mode==1 else 0.9, seed=42) #0.01 | 0.5
-    train_dataset, test_dataset = mydataset["train"], mydataset["test"]	
+    train_dataset, test_dataset = mydataset["train"], mydataset["test"] 
 
     mymodel = Model2(model_id)
     bce_loss = nn.BCELoss()
@@ -116,7 +128,7 @@ if __name__ == "__main__":
       ignore_data_skip=True,
       remove_unused_columns=False,
       #label_names=["labels"], #attempt to solve eval problem
-      metric_for_best_model="eval_accuracy"	  
+      metric_for_best_model="eval_accuracy"   
     )
     print("\n\nstarting training", len(train_dataset), len(test_dataset))
     trainer = OwnTrainer(
