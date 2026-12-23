@@ -13,7 +13,7 @@ emb_model = SentenceTransformer(
 )
 emb_model.eval()
 
-def make_embeddings(dataset, append=False):
+def make_document_embeddings(subset, dataset, append=False):
     global emb_cache
     path = "./temp/rerank_cache.pkl"
     if os.path.exists(path):
@@ -24,7 +24,7 @@ def make_embeddings(dataset, append=False):
     for step, q in enumerate(dataset):
         print(f"\rEmb: {step}/{len(dataset)}", end="", flush=True)
         text = q["content"]
-        h = hashf(text)
+        h = subset+"_"+q["id"]
         if h not in emb_cache:
             emb_cache[h] = emb_model.encode([text], prompt="").squeeze(0) #(768,)
             if step % 100 == 0: pickle_save(path, emb_cache)
@@ -47,31 +47,31 @@ class DataCollator:
             batch["labels"].append(labels)
 
         batch["input_values"] = pad_sequence(batch["input_values"], batch_first=True, padding_value=0)
-		batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
+        batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
         return batch
 
 
 class Model2(Model1):
-	def forward(self,
-		input_values: Optional[torch.Tensor],
-		attention_mask: Optional[torch.Tensor] = None,
-		output_attentions: Optional[bool] = None,
-		output_hidden_states: Optional[bool] = None,
-		return_dict: Optional[bool] = None,
-		labels: Optional[torch.Tensor] = None		
-	):
+    def forward(self,
+        input_values: Optional[torch.Tensor],
+        attention_mask: Optional[torch.Tensor] = None,
+        output_attentions: Optional[bool] = None,
+        output_hidden_states: Optional[bool] = None,
+        return_dict: Optional[bool] = None,
+        labels: Optional[torch.Tensor] = None		
+    ):
         print(input_values.min(), input_values.max())
-		x = self.fc1(input_values) #ln1?
-		out = self.llm_model(inputs_embeds=x, output_hidden_states=True)
-		pred = self.fc2(out.hidden_states[-1]).squeeze(-1) #B, T
-		pred = torch.sigmoid(pred) #0..1
+        x = self.fc1(input_values) #ln1?
+        out = self.llm_model(inputs_embeds=x, output_hidden_states=True)
+        pred = self.fc2(out.hidden_states[-1]).squeeze(-1) #B, T
+        pred = torch.sigmoid(pred) #0..1
 
-		if labels is None: #inference
-			return pred
-		else:
-			#print("forward pred, labels:", pred.shape, labels.shape)
-			loss = bce_loss(pred, labels.float())
-			return {"loss":loss}    
+        if labels is None: #inference
+            return pred
+        else:
+            #print("forward pred, labels:", pred.shape, labels.shape)
+            loss = bce_loss(pred, labels.float())
+            return {"loss":loss}    
         
 
 class OwnTrainer(Trainer1):
@@ -79,17 +79,17 @@ class OwnTrainer(Trainer1):
 
 #==============
 if __name__ == "__main__":
-    mode = 1 #
+    mode = 4 #
     model_id = "dmis-lab/UltraBERT-380M"
-    emb_cache = {}    
-    documents = bright_prepare_data("documents", "biology")
-    make_embeddings(documents, append=(mode==4))
+    emb_cache = {}
+    subset = "biology"
+    documents = bright_prepare_data("documents", subset)
+    make_document_embeddings(subset, documents, append=(mode==4))
     if mode==4: exit("Only making embeddings")
-
+    
     # prepare docs
-    docs = [{ "id": doc["id"], "embedding": emb_cache[hashf(doc["content"])] } for doc in documents]
-
-    mydataset = bright_prepare_data("examples", "biology")
+    docs = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents]
+    mydataset = bright_prepare_data("examples", subset)
     mydataset = mydataset.train_test_split(test_size=0.01 if mode==1 else 0.9, seed=42) #0.01 | 0.5
     train_dataset, test_dataset = mydataset["train"], mydataset["test"]	
 
