@@ -23,11 +23,11 @@ def make_document_embeddings(subset, dataset, append=False):
         print("loaded emb_cache len:", len(emb_cache))
         if not append: return emb_cache
     
-    bs = 64
+    bs = 4
     for i in range(0,len(dataset),bs):
         print(f"\rEmb: {i}/{len(dataset)}", end="", flush=True)
         ids, texts = [], []
-        for j in range(i,i+bs):
+        for j in range(i, min(i+bs, len(dataset))):
             q = dataset[j]
             h = subset+"_"+q["id"]
             if h not in emb_cache:
@@ -35,11 +35,12 @@ def make_document_embeddings(subset, dataset, append=False):
                 texts.append(q["content"])
         if len(ids)>0: #have new records
             with torch.no_grad():
-                embs = emb_model.encode(texts, prompt="").cpu() #(bs,768)
+                embs = emb_model.encode(texts, prompt="") #(bs,768)
                 print(embs.shape, "-- shape")
                 for j in range(embs.shape[0]):
                     emb_cache[subset+"_"+ids[j]] = embs[j]
-            pickle_save(path, emb_cache)
+            if i % (bs*10)==0:
+                pickle_save(path, emb_cache)
 
     pickle_save(path, emb_cache)
     return emb_cache
