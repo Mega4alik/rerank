@@ -5,6 +5,7 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from torch import nn
 from sentence_transformers import SentenceTransformer
+from transformers import TrainingArguments
 from modeling import Model1
 from rerank_bert import pickle_load, pickle_save, hashf, OwnTrainer as Trainer1, compute_metrics
 
@@ -56,8 +57,8 @@ class DataCollator:
                 embs.append(doc["embedding"])
                 label = int(doc["id"] in x["gold_ids"])
                 labels.append(label)
-            batch["input_values"].append(embs)
-            batch["labels"].append(labels)
+            batch["input_values"].append(torch.tensor(embs))
+            batch["labels"].append(torch.tensor(labels))
 
         batch["input_values"] = pad_sequence(batch["input_values"], batch_first=True, padding_value=0)
         batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
@@ -71,10 +72,14 @@ class Model2(Model1):
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
-        labels: Optional[torch.Tensor] = None   
+        labels: Optional[torch.Tensor] = None
     ):
-        print(input_values.min(), input_values.max())
-        x = self.fc1(input_values) #ln1?
+        print("logs:", labels.shape, input_values.min(), input_values.max())
+        #temp shorten
+        input_values = input_values[:,:124,:]
+        labels = labels[:, :124]
+
+        x = self.fc1(self.ln1(input_values))
         out = self.llm_model(inputs_embeds=x, output_hidden_states=True)
         pred = self.fc2(out.hidden_states[-1]).squeeze(-1) #B, T
         pred = torch.sigmoid(pred) #0..1
@@ -82,7 +87,7 @@ class Model2(Model1):
         if labels is None: #inference
             return pred
         else:
-            #print("forward pred, labels:", pred.shape, labels.shape)
+            print("forward pred, labels:", pred.shape, labels.shape)
             loss = bce_loss(pred, labels.float())
             return {"loss":loss}    
         
@@ -92,7 +97,8 @@ class OwnTrainer(Trainer1):
 
 #==============
 if __name__ == "__main__":
-    mode = 4 #
+    mode = 1 #4-emb prepare, 1-train, 2-eval
+    device = "cuda:0"
     model_id = "dmis-lab/UltraBERT-380M"
     emb_cache = {}
     subset = "biology"
@@ -107,29 +113,31 @@ if __name__ == "__main__":
     train_dataset, test_dataset = mydataset["train"], mydataset["test"] 
 
     mymodel = Model2(model_id)
+    mymodel.to(device)
     bce_loss = nn.BCELoss()
     data_collator = DataCollator()
     training_args = TrainingArguments(
       output_dir="./model_temp/",
       #group_by_length=True, length_column_name="len",
-      per_device_train_batch_size=16,
+      per_device_train_batch_size=1,
       gradient_accumulation_steps=1,
+      gradient_checkpointing=True,
       fp16=False,      
       num_train_epochs=100,
-      logging_steps=50,
-      save_steps=500,
+      logging_steps=1,
+      save_steps=50,
       eval_strategy="steps",
-      eval_steps=500,
+      eval_steps=50000,
       per_device_eval_batch_size=(100 if mode==2 else 23),
       learning_rate=1e-5,
-      dataloader_num_workers=4,
+      dataloader_num_workers=0, #0 to run in main process
       weight_decay=0.005,
-      warmup_steps=10,
+      warmup_steps=2,#10,
       save_total_limit=4,
       ignore_data_skip=True,
       remove_unused_columns=False,
       #label_names=["labels"], #attempt to solve eval problem
-      metric_for_best_model="eval_accuracy"   
+      metric_for_best_model="eval_accuracy"
     )
     print("\n\nstarting training", len(train_dataset), len(test_dataset))
     trainer = OwnTrainer(

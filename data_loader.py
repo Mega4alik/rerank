@@ -203,8 +203,8 @@ def natural_sort_key(value):
 def bright_prepare_data(subset="documents", split="biology"):
 	dataset = load_dataset("xlangai/BRIGHT", subset, split=split)
 	print("BRIGHT.dataset_len:", len(dataset))
-	rows = sorted(dataset, key=lambda row: natural_sort_key(row["id"]))
-	return rows
+	indices = sorted(range(len(dataset)), key=lambda index: natural_sort_key(dataset[index]["id"]))
+	return dataset.select(indices)
 
 
 if __name__=="__main__":

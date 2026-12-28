@@ -8,7 +8,7 @@ class Model1(nn.Module):
 	def __init__(self, model_id):
 		super().__init__()
 		self.embedding_dim = 768 #1024-jina
-		self.bert_hidden_dim = 768 #bert emb dim: 768-base, 1024-large
+		self.bert_hidden_dim = 1024 #bert emb dim: 768-base, 1024-large
 		self.llm_model = AutoModel.from_pretrained(model_id)
 		self.ln1 = nn.LayerNorm(self.embedding_dim)
 		self.fc1 = nn.Linear(self.embedding_dim, self.bert_hidden_dim)
