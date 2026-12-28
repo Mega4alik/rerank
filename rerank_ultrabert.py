@@ -1,6 +1,7 @@
 import os
 from typing import Optional
 from data_loader import bright_prepare_data
+import numpy as np 
 import torch
 from torch.nn.utils.rnn import pad_sequence
 from torch import nn
@@ -50,15 +51,27 @@ def make_document_embeddings(subset, dataset, append=False):
 class DataCollator:
     def __call__(self, features):        
         batch = {"input_values":[],"labels":[]}
+        max_n = 24000
         for x in features:
-            embs = [emb_model.encode([x["query"]], prompt="Query: ").squeeze(0)] 
+            with torch.no_grad():
+                embs = [emb_model.encode([x["query"]], prompt="Query: ").squeeze(0)] 
             labels = [0]
+            leftest, rightest = None, None
             for doc in docs:
                 embs.append(doc["embedding"])
                 label = int(doc["id"] in x["gold_ids"])
+                if label:
+                    if leftest is None: leftest = len(labels) #index
+                    rightest = len(labels)
                 labels.append(label)
-            batch["input_values"].append(torch.tensor(embs))
-            batch["labels"].append(torch.tensor(labels))
+            # optimize range to max_n
+            assert leftest is not None and rightest is not None and rightest-leftest < max_n
+            k = max_n-(rightest-leftest)
+            leftest = max(0, leftest-k//2)
+            rightest += max_n-(rightest-leftest)            
+            # ./endOf optimize range to max_n
+            batch["input_values"].append(torch.tensor( np.array(embs[leftest:rightest]) ))
+            batch["labels"].append(torch.tensor( np.array(labels[leftest:rightest]) ))
 
         batch["input_values"] = pad_sequence(batch["input_values"], batch_first=True, padding_value=0)
         batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
@@ -74,20 +87,13 @@ class Model2(Model1):
         return_dict: Optional[bool] = None,
         labels: Optional[torch.Tensor] = None
     ):
-        print("logs:", labels.shape, input_values.min(), input_values.max())
-        #temp shorten
-        input_values = input_values[:,:124,:]
-        labels = labels[:, :124]
-
         x = self.fc1(self.ln1(input_values))
         out = self.llm_model(inputs_embeds=x, output_hidden_states=True)
         pred = self.fc2(out.hidden_states[-1]).squeeze(-1) #B, T
         pred = torch.sigmoid(pred) #0..1
-
         if labels is None: #inference
             return pred
-        else:
-            print("forward pred, labels:", pred.shape, labels.shape)
+        else:            
             loss = bce_loss(pred, labels.float())
             return {"loss":loss}    
         
@@ -119,11 +125,11 @@ if __name__ == "__main__":
     training_args = TrainingArguments(
       output_dir="./model_temp/",
       #group_by_length=True, length_column_name="len",
-      per_device_train_batch_size=1,
-      gradient_accumulation_steps=1,
-      gradient_checkpointing=True,
+      per_device_train_batch_size=2,
+      gradient_accumulation_steps=2,
+      #gradient_checkpointing=True,
       fp16=False,      
-      num_train_epochs=100,
+      num_train_epochs=3,
       logging_steps=1,
       save_steps=50,
       eval_strategy="steps",
@@ -132,7 +138,7 @@ if __name__ == "__main__":
       learning_rate=1e-5,
       dataloader_num_workers=0, #0 to run in main process
       weight_decay=0.005,
-      warmup_steps=2,#10,
+      warmup_steps=10,
       save_total_limit=4,
       ignore_data_skip=True,
       remove_unused_columns=False,
