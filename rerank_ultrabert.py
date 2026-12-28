@@ -1,12 +1,12 @@
 import os
 from typing import Optional
-from data_loader import bright_prepare_data
 import numpy as np 
 import torch
 from torch.nn.utils.rnn import pad_sequence
 from torch import nn
 from sentence_transformers import SentenceTransformer
 from transformers import TrainingArguments
+from data_loader import bright_prepare_data
 from modeling import Model1
 from rerank_bert import pickle_load, pickle_save, hashf, OwnTrainer as Trainer1, compute_metrics
 
@@ -51,11 +51,9 @@ def make_document_embeddings(subset, dataset, append=False):
 class DataCollator:
     def __call__(self, features):        
         batch = {"input_values":[],"labels":[]}
-        max_n = 24000
+        max_n = 32000
         for x in features:
-            with torch.no_grad():
-                embs = [emb_model.encode([x["query"]], prompt="Query: ").squeeze(0)] 
-            labels = [0]
+            embs, labels = [], []
             leftest, rightest = None, None
             for doc in docs:
                 embs.append(doc["embedding"])
@@ -65,13 +63,16 @@ class DataCollator:
                     rightest = len(labels)
                 labels.append(label)
             # optimize range to max_n
-            assert leftest is not None and rightest is not None and rightest-leftest < max_n
+            assert leftest is not None and rightest is not None and rightest-leftest < max_n, (leftest, rightest)
             k = max_n-(rightest-leftest)
             leftest = max(0, leftest-k//2)
-            rightest += max_n-(rightest-leftest)            
+            rightest += max_n-(rightest-leftest)-1
             # ./endOf optimize range to max_n
-            batch["input_values"].append(torch.tensor( np.array(embs[leftest:rightest]) ))
-            batch["labels"].append(torch.tensor( np.array(labels[leftest:rightest]) ))
+            with torch.no_grad():
+                embs = [emb_model.encode([x["query"]], prompt="Query: ").squeeze(0)] + embs[leftest:rightest]
+            labels = [0] + labels[leftest:rightest]
+            batch["input_values"].append(torch.tensor( np.array(embs) ))
+            batch["labels"].append(torch.tensor( np.array(labels) ))
 
         batch["input_values"] = pad_sequence(batch["input_values"], batch_first=True, padding_value=0)
         batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
@@ -90,24 +91,34 @@ class Model2(Model1):
         x = self.fc1(self.ln1(input_values))
         out = self.llm_model(inputs_embeds=x, output_hidden_states=True)
         pred = self.fc2(out.hidden_states[-1]).squeeze(-1) #B, T
-        pred = torch.sigmoid(pred) #0..1
+        #pred = torch.sigmoid(pred) #using BCEWithLogitsLoss
         if labels is None: #inference
             return pred
-        else:            
+        else:
             loss = bce_loss(pred, labels.float())
             return {"loss":loss}    
+
+    def generate(self, x):
+        pred = self.forward(input_values=x)
+        return pred
         
 
-class OwnTrainer(Trainer1):
-    pass
+class OwnTrainer(Trainer1):    
+    def evaluate(self, eval_dataset=None, ignore_keys=None, metric_key_prefix="eval"):
+        preds, lables = None, None
+        eval_dataloader = self.get_eval_dataloader(eval_dataset)
+        for step, inputs in enumerate(eval_dataloader):         
+            with torch.no_grad():
+                pred = self.model.generate(inputs['input_values'])
+                return compute_metrics({"predictions":pred, "labels":inputs['labels']}, top_k=20)
 
 #==============
 if __name__ == "__main__":
     mode = 1 #4-emb prepare, 1-train, 2-eval
     device = "cuda:0"
     model_id = "dmis-lab/UltraBERT-380M"
-    emb_cache = {}
     subset = "biology"
+    emb_cache = {}    
     documents = bright_prepare_data("documents", subset)
     make_document_embeddings(subset, documents, append=(mode==4))
     if mode==4: exit("Only making embeddings")
@@ -120,21 +131,19 @@ if __name__ == "__main__":
 
     mymodel = Model2(model_id)
     mymodel.to(device)
-    bce_loss = nn.BCELoss()
+    bce_loss = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(100.0, device=device)) #nn.BCELoss()
     data_collator = DataCollator()
     training_args = TrainingArguments(
-      output_dir="./model_temp/",
-      #group_by_length=True, length_column_name="len",
+      output_dir="./model_temp/",      
       per_device_train_batch_size=2,
-      gradient_accumulation_steps=2,
-      #gradient_checkpointing=True,
-      fp16=False,      
+      gradient_accumulation_steps=2,      
+      fp16=False,
       num_train_epochs=3,
       logging_steps=1,
-      save_steps=50,
+      save_steps=10,
       eval_strategy="steps",
-      eval_steps=50000,
-      per_device_eval_batch_size=(100 if mode==2 else 23),
+      eval_steps=5,
+      per_device_eval_batch_size=2,
       learning_rate=1e-5,
       dataloader_num_workers=0, #0 to run in main process
       weight_decay=0.005,
@@ -155,9 +164,8 @@ if __name__ == "__main__":
         eval_dataset=test_dataset
     )
     if mode==1:
-        trainer.train() #"./model_temp/checkpoint-91000"
+        trainer.train("./model_temp/checkpoint-40")
     elif mode==2: #test
-        trainer._load_from_checkpoint("./model_temp/checkpoint-134000")
+        mymodel.eval()
+        trainer._load_from_checkpoint("./model_temp/checkpoint-20")
         trainer.evaluate()
-
-

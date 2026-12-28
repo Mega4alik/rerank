@@ -131,12 +131,12 @@ class OwnTrainer(Trainer):
 		return self.model
 
 
-def compute_metrics(x):
+def compute_metrics(x, top_k=5):
 	batch_preds, batch_labels = x["predictions"], x["labels"]
 	correct, n = 0, 0	
 	for i in range(len(batch_preds)):
 		probs, labels = batch_preds[i], batch_labels[i]		
-		top_indices = torch.topk(probs, 5).indices.detach().tolist()
+		top_indices = torch.topk(probs, top_k).indices.detach().tolist()
 		labels_ones = torch.nonzero(labels == 1).squeeze(-1).detach().tolist()
 		for lidx in labels_ones:
 			if lidx in top_indices: correct+=1
@@ -276,7 +276,7 @@ if __name__=="__main__":
 		#tokenizer=processor.feature_extractor,
 	)
 	if mode==1:
-		trainer.train("./model_temp/checkpoint-91000")
+		trainer.train() #"./model_temp/checkpoint-91000"
 	elif mode==2: #test
 		trainer._load_from_checkpoint("./model_temp/checkpoint-134000")
 		trainer.evaluate()

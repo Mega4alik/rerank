@@ -10,7 +10,7 @@ class Model1(nn.Module):
         self.embedding_dim = 768 #1024-jina
         self.bert_hidden_dim = 1024 #bert emb dim: 768-base, 1024-large
         self.llm_model = AutoModel.from_pretrained(model_id)
-        #self.llm_model.gradient_checkpointing_enable()
+        self.llm_model.activation_checkpointing_enable()
         self.ln1 = nn.LayerNorm(self.embedding_dim)
         self.fc1 = nn.Linear(self.embedding_dim, self.bert_hidden_dim)
         self.fc2 = nn.Linear(self.bert_hidden_dim, 1)
