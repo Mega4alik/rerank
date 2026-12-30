@@ -1,6 +1,7 @@
 import os
 from typing import Optional
 import numpy as np 
+from datasets import concatenate_datasets
 import torch
 from torch.nn.utils.rnn import pad_sequence
 from torch import nn
@@ -47,6 +48,10 @@ def make_document_embeddings(subset, dataset, append=False):
     pickle_save(path, emb_cache)
     return emb_cache
 
+def import_embeddings(subsets):
+    global emb_cache
+    for subset in subsets:
+        emb_cache = emb_cache | pickle_load(f"./temp/{subset}_cache.pkl")
 
 class DataCollator:
     def __call__(self, features):        
@@ -55,7 +60,7 @@ class DataCollator:
         for x in features:
             embs, labels = [], []
             leftest, rightest = None, None
-            for doc in docs:
+            for doc in docs[x["split"]]:
                 embs.append(doc["embedding"])
                 label = int(doc["id"] in x["gold_ids"])
                 if label:
@@ -117,15 +122,20 @@ if __name__ == "__main__":
     mode = 1 #4-emb prepare, 1-train, 2-eval
     device = "cuda:0"
     model_id = "dmis-lab/UltraBERT-380M"
-    subset = "biology"
     emb_cache = {}    
-    documents = bright_prepare_data("documents", subset)
-    make_document_embeddings(subset, documents, append=(mode==4))
-    if mode==4: exit("Only making embeddings")
+    if mode==4:
+        subset = "biology"
+        documents = bright_prepare_data("documents", subset)
+        make_document_embeddings(subset, documents, append=True)
+        exit("Only making embeddings")
+    else:
+        subsets, docs, datasets = ["biology", "robotics"], {}, []
+        import_embeddings(subsets)
+        for subset in subsets:
+            docs[subset] = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents]
+            datasets.append(bright_prepare_data("examples", subset))
     
-    # prepare docs
-    docs = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents]
-    mydataset = bright_prepare_data("examples", subset)
+    mydataset = concatenate_datasets(datasets)
     mydataset = mydataset.train_test_split(test_size=0.01 if mode==1 else 0.9, seed=42) #0.01 | 0.5
     train_dataset, test_dataset = mydataset["train"], mydataset["test"] 
 
@@ -135,7 +145,7 @@ if __name__ == "__main__":
     data_collator = DataCollator()
     training_args = TrainingArguments(
       output_dir="./model_temp/",      
-      per_device_train_batch_size=2,
+      per_device_train_batch_size=1,
       gradient_accumulation_steps=2,      
       fp16=False,
       num_train_epochs=3,
@@ -164,7 +174,7 @@ if __name__ == "__main__":
         eval_dataset=test_dataset
     )
     if mode==1:
-        trainer.train("./model_temp/checkpoint-40")
+        trainer.train() #"./model_temp/checkpoint-40"
     elif mode==2: #test
         mymodel.eval()
         trainer._load_from_checkpoint("./model_temp/checkpoint-20")
