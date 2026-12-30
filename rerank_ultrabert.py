@@ -157,7 +157,7 @@ if __name__ == "__main__":
       eval_strategy="steps",
       eval_steps=5,
       per_device_eval_batch_size=2,
-      learning_rate=1e-5,
+      learning_rate=1e-4,
       lr_scheduler_type="cosine",
       dataloader_num_workers=0, #0 to run in main process
       #weight_decay=0.005,
@@ -178,8 +178,8 @@ if __name__ == "__main__":
         eval_dataset=test_dataset
     )
     if mode==1:
-        trainer._load_from_checkpoint("./model_temp/checkpoint-100")
-        trainer.train("./model_temp/checkpoint-100")
+        trainer._load_from_checkpoint("./model_temp/checkpoint-150")
+        trainer.train("./model_temp/checkpoint-150")
     elif mode==2: #test
         mymodel.eval()
         trainer._load_from_checkpoint("./model_temp/checkpoint-100")
