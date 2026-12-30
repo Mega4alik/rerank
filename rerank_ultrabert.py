@@ -122,7 +122,7 @@ if __name__ == "__main__":
     mode = 1 #4-emb prepare, 1-train, 2-eval
     device = "cuda:0"
     model_id = "dmis-lab/UltraBERT-380M"
-    emb_cache = {}    
+    emb_cache = {}
     if mode==4:
         subset = "biology"
         documents = bright_prepare_data("documents", subset)
@@ -132,6 +132,7 @@ if __name__ == "__main__":
         subsets, docs, datasets = ["biology", "robotics"], {}, []
         import_embeddings(subsets)
         for subset in subsets:
+            documents = bright_prepare_data("documents", subset)
             docs[subset] = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents]
             datasets.append(bright_prepare_data("examples", subset))
     
@@ -145,19 +146,21 @@ if __name__ == "__main__":
     data_collator = DataCollator()
     training_args = TrainingArguments(
       output_dir="./model_temp/",      
-      per_device_train_batch_size=1,
+      per_device_train_batch_size=2,
       gradient_accumulation_steps=2,      
       fp16=False,
-      num_train_epochs=3,
+      bf16=True,
+      num_train_epochs=30,
       logging_steps=1,
       save_steps=10,
       eval_strategy="steps",
       eval_steps=5,
       per_device_eval_batch_size=2,
       learning_rate=1e-5,
+      lr_scheduler_type="cosine",
       dataloader_num_workers=0, #0 to run in main process
-      weight_decay=0.005,
-      warmup_steps=10,
+      #weight_decay=0.005,
+      warmup_steps=2,
       save_total_limit=4,
       ignore_data_skip=True,
       remove_unused_columns=False,
