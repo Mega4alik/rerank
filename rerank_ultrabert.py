@@ -115,7 +115,8 @@ class OwnTrainer(Trainer1):
         for step, inputs in enumerate(eval_dataloader):         
             with torch.no_grad():
                 pred = self.model.generate(inputs['input_values'])
-                return compute_metrics({"predictions":pred, "labels":inputs['labels']}, top_k=20)
+                o = compute_metrics({"predictions":pred, "labels":inputs['labels']}, top_k=20)
+                if mode==1: return o
 
 #==============
 if __name__ == "__main__":
@@ -142,11 +143,11 @@ if __name__ == "__main__":
 
     mymodel = Model2(model_id)
     mymodel.to(device)
-    bce_loss = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(100.0, device=device)) #nn.BCELoss()
+    bce_loss = nn.BCEWithLogitsLoss() #pos_weight=torch.tensor(100.0, device=device)  
     data_collator = DataCollator()
     training_args = TrainingArguments(
       output_dir="./model_temp/",      
-      per_device_train_batch_size=2,
+      per_device_train_batch_size=4,
       gradient_accumulation_steps=2,      
       fp16=False,
       bf16=True,
@@ -177,8 +178,9 @@ if __name__ == "__main__":
         eval_dataset=test_dataset
     )
     if mode==1:
-        trainer.train() #"./model_temp/checkpoint-40"
+        trainer._load_from_checkpoint("./model_temp/checkpoint-100")
+        trainer.train("./model_temp/checkpoint-100")
     elif mode==2: #test
         mymodel.eval()
-        trainer._load_from_checkpoint("./model_temp/checkpoint-20")
+        trainer._load_from_checkpoint("./model_temp/checkpoint-100")
         trainer.evaluate()
