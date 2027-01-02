@@ -7,7 +7,7 @@ from torch.nn.utils.rnn import pad_sequence
 from torch import nn
 from sentence_transformers import SentenceTransformer
 from transformers import TrainingArguments
-from data_loader import bright_prepare_data
+from data_loader import bright_prepare_data, wiki5m_entities
 from modeling import Model1
 from rerank_bert import pickle_load, pickle_save, hashf, OwnTrainer as Trainer1, compute_metrics
 
@@ -18,15 +18,14 @@ emb_model.eval()
 emb_model.cuda()
 
 @torch.inference_mode
-def make_document_embeddings(subset, dataset, append=False):
+def make_document_embeddings(subset, dataset, append=False, bs=32):
     global emb_cache
     path = "./temp/rerank_cache.pkl"
     if os.path.exists(path):
         emb_cache = pickle_load(path)
         print("loaded emb_cache len:", len(emb_cache))
         if not append: return emb_cache
-    
-    bs = 4
+
     for i in range(0,len(dataset),bs):
         print(f"\rEmb: {i}/{len(dataset)}", end="", flush=True)
         ids, texts = [], []
@@ -120,14 +119,14 @@ class OwnTrainer(Trainer1):
 
 #==============
 if __name__ == "__main__":
-    mode = 1 #4-emb prepare, 1-train, 2-eval
+    mode = 4 #4-emb prepare, 1-train, 2-eval
     device = "cuda:0"
     model_id = "dmis-lab/UltraBERT-380M"
     emb_cache = {}
     if mode==4:
-        subset = "biology"
-        documents = bright_prepare_data("documents", subset)
-        make_document_embeddings(subset, documents, append=True)
+        subset = "wiki5m" #"biology"        
+        documents = wiki5m_entities() #bright_prepare_data("documents", subset)
+        make_document_embeddings(subset, documents, append=True, bs=32)
         exit("Only making embeddings")
     else:
         subsets, docs, datasets = ["biology", "robotics"], {}, []

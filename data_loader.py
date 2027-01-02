@@ -2,6 +2,7 @@ import os
 import random
 import json
 import re
+import gzip
 from datasets import load_dataset
 from utils import file_get_contents, file_put_contents, pickle_load, pickle_save
 
@@ -192,7 +193,7 @@ def hotpotqa_prepare_data(mode): #[(question, [[chunk1, chunk2, ..]], [[label1, 
     return dataset
 
 
-
+#==============================
 def natural_sort_key(value):
     return tuple(
         (1, int(part)) if part.isdigit() else (0, part.lower())
@@ -207,6 +208,14 @@ def bright_prepare_data(subset="documents", split="biology"):
     dataset = dataset.map(lambda x: {"split": split})
     return dataset
 
+def wiki5m_entities():
+    #!wget -O "./wikidata5m_text.txt.gz" https://huggingface.co/datasets/intfloat/wikidata5m/resolve/main/wikidata5m_text.txt.gz    
+    documents = []
+    with gzip.open("./temp/wikidata5m_text.txt.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            entity_id, text = line.rstrip("\n").split("\t", 1)
+            documents.append({"id":entity_id, "content":text})
+    return documents
 
 if __name__=="__main__":
     #dataset = msmarco_prepare_data()
