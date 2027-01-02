@@ -3,7 +3,7 @@ import random
 import json
 import re
 import gzip
-from datasets import load_dataset
+from datasets import load_dataset, Dataset
 from utils import file_get_contents, file_put_contents, pickle_load, pickle_save
 
 G_CHUNK_SIZE = 200
@@ -216,6 +216,18 @@ def wiki5m_entities():
             entity_id, text = line.rstrip("\n").split("\t", 1)
             documents.append({"id":entity_id, "content":text})
     return documents
+
+def wiki5m_questions(available_eids):
+    dataset = load_dataset("nace-ai/MegaWikiQA-v1-multihop", split="train")    
+    a = []
+    for row in dataset:
+        if not all(eid in available_eids for eid in row["entity_ids"]): continue
+        a.append(row)
+
+    print("dataset_len:", len(a))
+    return Dataset.from_list(a)
+    
+        
 
 if __name__=="__main__":
     #dataset = msmarco_prepare_data()

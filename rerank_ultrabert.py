@@ -1,4 +1,4 @@
-import os
+import os, random
 from typing import Optional
 import numpy as np 
 from datasets import concatenate_datasets
@@ -7,7 +7,7 @@ from torch.nn.utils.rnn import pad_sequence
 from torch import nn
 from sentence_transformers import SentenceTransformer
 from transformers import TrainingArguments
-from data_loader import bright_prepare_data, wiki5m_entities
+from data_loader import bright_prepare_data, wiki5m_entities, wiki5m_questions
 from modeling import Model1
 from rerank_bert import pickle_load, pickle_save, hashf, OwnTrainer as Trainer1, compute_metrics
 
@@ -41,7 +41,8 @@ def make_document_embeddings(subset, dataset, append=False, bs=32):
                 print(embs.shape, "-- shape")
                 for j in range(embs.shape[0]):
                     emb_cache[subset+"_"+ids[j]] = embs[j]
-            if i % (bs*10)==0:
+            if i % (bs*30)==0:
+                print("Saving...")
                 pickle_save(path, emb_cache)
 
     pickle_save(path, emb_cache)
@@ -52,7 +53,7 @@ def import_embeddings(subsets):
     for subset in subsets:
         emb_cache = emb_cache | pickle_load(f"./temp/{subset}_cache.pkl")
 
-class DataCollator:
+class DataCollator_BRIGHT:
     def __call__(self, features):        
         batch = {"input_values":[],"labels":[]}
         max_n = 32000
@@ -75,6 +76,34 @@ class DataCollator:
             with torch.no_grad():
                 embs = [emb_model.encode([x["query"]], prompt="Query: ").squeeze(0)] + embs[leftest:rightest]
             labels = [0] + labels[leftest:rightest]
+            batch["input_values"].append(torch.tensor( np.array(embs) ))
+            batch["labels"].append(torch.tensor( np.array(labels) ))
+
+        batch["input_values"] = pad_sequence(batch["input_values"], batch_first=True, padding_value=0)
+        batch["labels"] = pad_sequence(batch["labels"], batch_first=True, padding_value=0)
+        return batch
+
+class DataCollator: #wiki5m
+    def __call__(self, features):        
+        batch = {"input_values":[],"labels":[]}
+        max_n = 32000
+        for x in features:
+            embs, labels = [], []
+            random.shuffle(docs)
+            for eid in x["entity_ids"]:
+                doc = [x for x in docs[x["split"]] if x["id"]==eid][0]
+                embs.append(doc["embedding"])
+                labels.append(1)
+
+            for doc in docs[x["split"]]:
+                if doc["id"] in x["entity_ids"]: continue #avoid duplicates
+                embs.append(doc["embedding"])                
+                labels.append(0)
+                if len(labels)==max_n: continue
+
+            with torch.no_grad():
+                embs = [emb_model.encode([x["question"]], prompt="Question: ").squeeze(0)] + embs
+            labels = [0] + labels
             batch["input_values"].append(torch.tensor( np.array(embs) ))
             batch["labels"].append(torch.tensor( np.array(labels) ))
 
@@ -129,12 +158,12 @@ if __name__ == "__main__":
         make_document_embeddings(subset, documents, append=True, bs=32)
         exit("Only making embeddings")
     else:
-        subsets, docs, datasets = ["biology", "robotics"], {}, []
+        subsets, docs, datasets = ["wiki5m"], {}, [] #"biology", "robotics"
         import_embeddings(subsets)
         for subset in subsets:
-            documents = bright_prepare_data("documents", subset)
-            docs[subset] = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents]
-            datasets.append(bright_prepare_data("examples", subset))
+            documents = wiki5m_entities() #bright_prepare_data("documents", subset)            
+            docs[subset] = [{ "id": doc["id"], "embedding": emb_cache[subset+"_"+doc["id"]] } for doc in documents if subset+"_"+doc["id"] in emb_cache]
+            datasets.append(wiki5m_questions(set(emb_cache.keys())))
     
     mydataset = concatenate_datasets(datasets)
     mydataset = mydataset.train_test_split(test_size=0.01 if mode==1 else 0.9, seed=42) #0.01 | 0.5
